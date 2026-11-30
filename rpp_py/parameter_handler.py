@@ -1,16 +1,26 @@
-import importlib.util
-import sys
-import os
 from copy import deepcopy
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import List
 
 from rpp_common.parameter_description import ParameterDescription
+from rpp_common.parameter_helpers import load_component_parameters
 
 
-class Parameters:
+class Parameters(Mapping):
 
-    def __init__(self, parameters_dict=None):
-        self.params = parameters_dict or {}
+    def __init__(self, parameters_dict=None, *, read_only=False):
+        values = parameters_dict if parameters_dict is not None else {}
+        self.params = MappingProxyType(values) if read_only else values
+
+    def __getitem__(self, name):
+        return self.params[name]
+
+    def __iter__(self):
+        return iter(self.params)
+
+    def __len__(self):
+        return len(self.params)
 
     def get(self, param_name, default_value=None):
         return self.params.get(param_name, default_value)
@@ -30,24 +40,13 @@ class Parameters:
 
 class ParameterHandler:
 
-    def __init__(self, folder):
+    def __init__(self, folder, parameter_context=None):
         self.folder = folder
+        self.parameter_context = parameter_context
 
 
     def load_parameters_from_python_module(self):
-        # Load the parameters.py module from the specified folder
-        parameters_module_path = os.path.join(self.folder, "params", "parameters.py")
-        if not os.path.exists(parameters_module_path):
-            raise RuntimeError(f"Parameters module not found at path: {parameters_module_path}")
-        spec = importlib.util.spec_from_file_location("parameters", parameters_module_path)
-        parameters_module = importlib.util.module_from_spec(spec)
-        sys.modules["parameters__"] = parameters_module
-        spec.loader.exec_module(parameters_module)
-
-        if not hasattr(parameters_module, "ComponentParameters"):
-            raise RuntimeError("The parameters.py module does not contain a 'ComponentParameters' class.")
-
-        return parameters_module.ComponentParameters
+        return load_component_parameters(self.folder, self.parameter_context)
 
     @classmethod
     def resolve_params(cls, description: dict | List[ParameterDescription], module_parameters: dict):
@@ -94,5 +93,4 @@ class ParameterHandler:
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):
-        if "parameters__" in sys.modules:
-            del sys.modules["parameters__"]
+        pass

@@ -1,4 +1,5 @@
 import argparse
+import json
 import asyncio
 import sys
 
@@ -18,7 +19,8 @@ async def _run(args):
     library_manager = LibraryManager(rpp_home=args.home)
     data_manager = DataManager(library_manager=library_manager)
     runtime_builder = ComponentRuntimeBuilder(data_manager=data_manager, logger=logger,
-        allow_dynamic_components=getattr(args, "allow_dynamic_components", False))
+        allow_dynamic_components=getattr(args, "allow_dynamic_components", False),
+        parameter_context=json.loads(getattr(args, "parameter_context", "{}")))
     host = None
 
     try:
@@ -76,6 +78,7 @@ def main():
     argument_parser.add_argument('--plugin',
             action='append', required=True)
     argument_parser.add_argument('--allow-dynamic-components', action='store_true')
+    argument_parser.add_argument('--parameter-context', default='{}')
     args = argument_parser.parse_args()
 
     if len(args.conn) == 0 or len(args.plugin) == 0 or len(args.path) == 0:

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import os
+import json
 from pathlib import Path
 import shutil
 import socket
 import subprocess
 from functools import partial
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from rpp_plugin_registrator.registry_config import get_setting
@@ -31,6 +32,7 @@ class ExternalComponentSpec:
     # therefore need its declaration on the command line.  Python servers
     # derive it from the loaded plugin metadata instead.
     slot_declaration: str = ""
+    parameter_context: dict = field(default_factory=dict)
 
 
 class ExternalComponentProcess:
@@ -69,10 +71,17 @@ class ExternalComponentProcess:
             raise RuntimeError("Cannot add a component after process startup.")
         self.components.append((adapter_client, component))
 
+    def _parameter_context_args(self) -> list[str]:
+        context = self.components[0][1].parameter_context
+        if any(component.parameter_context != context for _, component in self.components):
+            raise ValueError("Components in one host must use the same ParameterContext")
+        return ["--parameter-context", json.dumps(context)] if context else []
+
     @property
     def command_args(self) -> list[str]:
         args = [self.command, "--host", self.host, "--port", str(self.port),
                 "--home", str(self.rpp_home)]
+        args.extend(self._parameter_context_args())
         if self.allow_dynamic_components:
             args.append("--allow-dynamic-components")
         for _, component in self.components:
@@ -232,6 +241,7 @@ class CppExternalComponentProcess(ExternalComponentProcess):
     def command_args(self) -> list[str]:
         args = [self.command, "--host", self.host, "--port", str(self.port),
                 "--home", str(self.rpp_home)]
+        args.extend(self._parameter_context_args())
         if self.allow_dynamic_components:
             args.append("--allow-dynamic-components")
         for _, component in self.components:
@@ -375,6 +385,7 @@ class ExternalComponentProcessRegistry:
                     ExternalComponentSpec(
                         kwargs["component_path"], kwargs["plugin_name"],
                         kwargs["connection_name"], kwargs.get("slot_declaration", ""),
+                        kwargs.get("parameter_context", {}),
                     ),
                 )
             process._active_handles += 1
@@ -391,6 +402,7 @@ class ExternalComponentProcessRegistry:
                 factory_kwargs.pop("plugin_name"),
                 factory_kwargs.pop("connection_name"),
                 factory_kwargs.pop("slot_declaration", ""),
+                factory_kwargs.pop("parameter_context", {}),
             ),
         )]
         return factory_kwargs

@@ -1,7 +1,7 @@
 
 
 from pathlib import Path
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import dataclass
 from typing import Dict
 
@@ -51,7 +51,7 @@ class ComponentRuntimeBuilder:
             self, data_manager: DataManager = None, clock_options=None,
             external_component_process_registry: ExternalComponentProcessRegistry = None,
             logger: RppLogger = None, *, allow_dynamic_components=False,
-            registration_validators=None):
+            registration_validators=None, parameter_context=None):
         self.data_manager = data_manager or DataManager()
         self.clock_options = clock_options or ClockOptions()
         self.external_component_process_registry = \
@@ -62,6 +62,11 @@ class ComponentRuntimeBuilder:
         self.registration_validators = {kind: dict(rules)
                                         for kind, rules in (registration_validators or {}).items()}
         self._parameter_overrides: ComponentRuntimeBuilder.ParameterOverrides = {}
+        self._parameter_context = deepcopy(parameter_context if parameter_context is not None else {})
+        if not isinstance(self._parameter_context, dict):
+            raise TypeError("ParameterContext must be a dictionary")
+        if not isinstance(self._parameter_context.get("namespace", ""), str):
+            raise TypeError("Script namespace must be a string")
         self._prepared_components: dict[str, ComponentRuntimeBuilder._PreparedComponent] = {}
 
     def set_parameter_overrides(self, overrides: ParameterOverrides) -> None:
@@ -82,6 +87,7 @@ class ComponentRuntimeBuilder:
         dynamic = (self.allow_dynamic_components if allow_dynamic_components is None
                    else allow_dynamic_components)
         return dict(allow_dynamic_components=dynamic,
+                    parameter_context=self._parameter_context,
                     component_factory=self._dynamic_root_loader(),
                     named_registration_validators={kind: dict(rules)
                         for kind, rules in self.registration_validators.items()})
@@ -133,52 +139,73 @@ class ComponentRuntimeBuilder:
     def build_script_from_path(
             self, script_path: str | Path, *,
             configuration: str | None = None,
-            parts_folder: str | Path | None = None) -> ScriptRuntime:
+            parts_folder: str | Path | None = None,
+            namespace_name: str | None = None) -> ScriptRuntime:
         """Build a local script using the description beside its workspace."""
         description_path = self.data_manager.\
             get_default_script_description_path(script_path)
         return self._build_script_from_description_path(
-            description_path, configuration=configuration, parts_folder=parts_folder
+            description_path, configuration=configuration, parts_folder=parts_folder,
+            namespace_name=namespace_name,
         )
 
     def build_script(self, request: ScriptRequest) -> ScriptRuntime:
         source = request.source
         if isinstance(source, ScriptPath):
             return self.build_script_from_path(source.path, configuration=request.configuration,
-                                               parts_folder=request.parts_folder)
+                                               parts_folder=request.parts_folder, namespace_name=request.namespace_name)
         if isinstance(source, LibraryScript):
             return self.build_script_from_library(
                 source.library_name, source.script_name, configuration=request.configuration,
-                parts_folder=request.parts_folder)
+                parts_folder=request.parts_folder, namespace_name=request.namespace_name)
         if isinstance(source, ScriptDescriptionPath):
             return self.build_script_from_description_path(
-                source.path, configuration=request.configuration, parts_folder=request.parts_folder)
+                source.path, configuration=request.configuration, parts_folder=request.parts_folder,
+                namespace_name=request.namespace_name)
         raise TypeError(f"Unsupported script source: {type(source).__name__}")
 
     def build_script_from_library(
             self, library_name: str, script_name: str, *,
             configuration: str | None = None,
-            parts_folder: str | Path | None = None) -> ScriptRuntime:
+            parts_folder: str | Path | None = None,
+            namespace_name: str | None = None) -> ScriptRuntime:
         """Build a local or linked script from the current workspace."""
         description_path = self.data_manager.\
             get_script_description_path_from_library(library_name, script_name)
         return self._build_script_from_description_path(
-            description_path, configuration=configuration, parts_folder=parts_folder
+            description_path, configuration=configuration, parts_folder=parts_folder,
+            namespace_name=namespace_name,
         )
 
     def build_script_from_description_path(
             self, script_description_path: str | Path, *,
             configuration: str | None = None,
-            parts_folder: str | Path | None = None) -> ScriptRuntime:
+            parts_folder: str | Path | None = None,
+            namespace_name: str | None = None) -> ScriptRuntime:
         """Build a script context from an explicit description path."""
         return self._build_script_from_description_path(
-            script_description_path, configuration=configuration, parts_folder=parts_folder
+            script_description_path, configuration=configuration, parts_folder=parts_folder,
+            namespace_name=namespace_name,
         )
 
     def _build_script_from_description_path(
-            self, script_description_path, parts_folder="", configuration=None):
+            self, script_description_path, parts_folder="", configuration=None, namespace_name=None):
         script_description = self.data_manager.load_script_description(script_description_path)
         components = self._get_script_components(script_description, configuration)
+        configurations = getattr(script_description, "configurations", {})
+        selected = configuration or getattr(script_description, "active_configuration", "")
+        configured_context = configurations.get(selected, {}).get("ParameterContext", {})
+        if not isinstance(configured_context, dict):
+            raise ValueError("Script ParameterContext must be a dictionary")
+        if not isinstance(configured_context.get("namespace", ""), str):
+            raise ValueError("ParameterContext namespace must be a string")
+        builder = copy(self)
+        builder._parameter_context = deepcopy(configured_context)
+        if namespace_name is not None:
+            builder._parameter_context["namespace"] = namespace_name
+        if not isinstance(builder._parameter_context.get("namespace", ""), str):
+            raise TypeError("Script namespace must be a string")
+        builder._prepared_components = {}
 
         if not parts_folder:
             parts_folder = self.data_manager\
@@ -192,7 +219,7 @@ class ComponentRuntimeBuilder:
             for component in assigned_components:
                 component_path = self.data_manager.get_component_path_in_parts_folder(
                     parts_folder, component["PluginName"], component["Id"])
-                roots.append(self._make_component_node(
+                roots.append(builder._make_component_node(
                     component_path, component_path, component["PluginName"]
                 ))
 
@@ -206,17 +233,17 @@ class ComponentRuntimeBuilder:
                     component_path = self.data_manager.get_component_path_in_parts_folder(
                         parts_folder, component["PluginName"], component["Id"])
                     subcomponents[slot_name].append(
-                        self._build_component_from_path(component_path)
+                        builder._build_component_from_path(component_path)
                     )
 
             return ComponentContext._create(subcomponents=subcomponents, \
-                    clock_options=self.clock_options, spec=script_description.spec,
-                    logger=self.logger,
-                    **self._context_options(
+                    clock_options=builder.clock_options, spec=script_description.spec,
+                    logger=builder.logger,
+                    **builder._context_options(
                         script_description_path,
-                        allow_dynamic_components=self.allow_dynamic_components))
+                        allow_dynamic_components=builder.allow_dynamic_components))
 
-        return ScriptRuntime(self._build_prepared_contexts(roots, build))
+        return ScriptRuntime(builder._build_prepared_contexts(roots, build))
 
     def _build_root_context(self, component_path, plugin_name="") -> ComponentContext:
         return self._build_prepared_contexts([
@@ -241,12 +268,14 @@ class ComponentRuntimeBuilder:
         dynamic = self.allow_dynamic_components
         validators = {kind: dict(rules) for kind, rules in self.registration_validators.items()}
         overrides = self._parameter_overrides
+        parameter_context = deepcopy(self._parameter_context)
 
         def build(component_path, plugin_name=""):
             builder = ComponentRuntimeBuilder(
                 data_manager=data_manager, clock_options=clock_options, logger=logger,
                 external_component_process_registry=registry.clone(),
-                allow_dynamic_components=dynamic, registration_validators=validators)
+                allow_dynamic_components=dynamic, registration_validators=validators,
+                parameter_context=parameter_context)
             builder.set_parameter_overrides(overrides)
             return builder._build_root_context(component_path, plugin_name)
         return build
@@ -486,6 +515,7 @@ class ComponentRuntimeBuilder:
                     plugin_name=node.record.plugin_name,
                     connection_name=connection_name,
                     slot_declaration=node.plugin_info["PluginType"],
+                    parameter_context=self._parameter_context,
                     rpp_home=self.data_manager.lm.rpp_home,
                     logger=self.logger,
                     allow_dynamic_components=(self.allow_dynamic_components
@@ -506,7 +536,7 @@ class ComponentRuntimeBuilder:
                 if name not in declarations:
                     raise ValueError(
                         f"Undeclared parameter override '{name}' for plugin '{record.plugin_name}'")
-        with ParameterHandler(record.folder) as param_handler:
+        with ParameterHandler(record.folder, self._parameter_context) as param_handler:
             loaded = param_handler.load_parameters_from_python_module()
         params = ParameterHandler.resolve_params(declarations, loaded)
         if overrides is not None:

@@ -32,6 +32,24 @@ def parameter_component(tmp_path):
     return record, info
 
 
+def test_plugin_context_exposes_an_owned_read_only_parameter_context():
+    from rpp_py.parameter_handler import Parameters
+
+    class Settings:
+        enabled = False
+
+    supplied = {"namespace": "boat", "options": {"enabled": True}}
+    context = ComponentContext(parameter_context=supplied)
+    supplied["namespace"] = "changed"
+    assert isinstance(context.get_parameter_context(), Parameters)
+    assert context.get_parameter_context().get("namespace") == "boat"
+    assert context.get_parameter_context().get_as("options", Settings).enabled is True
+    assert context.get_parameter_context()["namespace"] == "boat"
+    assert context.get_parameter_context()["options"]["enabled"] is True
+    with pytest.raises(TypeError):
+        context.get_parameter_context()["namespace"] = "changed"
+
+
 def test_parameter_overrides_replace_workspace_values_without_sharing_mutable_values(parameter_component):
     record, info = parameter_component
     builder = ComponentRuntimeBuilder(data_manager=FakeDataManager(None))
@@ -224,6 +242,38 @@ def test_builder_uses_active_script_configuration():
 
     context = runtime.get_context()
     assert context.get_subcomponent_context("vehicle").get_instance() == "/parts/more_dynamics::HullVessel/vessel-id"
+
+
+def test_script_namespace_selection_does_not_mutate_a_reusable_builder(monkeypatch):
+    description = SimpleNamespace(
+        configurations={
+            "First": {"ParameterContext": {"namespace": "boat_a"}, "Components": {}},
+            "Second": {"ParameterContext": {"namespace": "boat_b"}, "Components": {}},
+        },
+        active_configuration="First", spec={},
+    )
+    builder = ComponentRuntimeBuilder(data_manager=FakeDataManager(description))
+    namespaces = []
+
+    def construct(current, roots, build):
+        namespaces.append(current._parameter_context["namespace"])
+        return build()
+
+    monkeypatch.setattr(ComponentRuntimeBuilder, "_build_prepared_contexts", construct)
+    runtimes = [
+        builder._build_script_from_description_path("/workspace/script.json"),
+        builder._build_script_from_description_path("/workspace/script.json", configuration="Second"),
+        builder._build_script_from_description_path("/workspace/script.json", namespace_name=""),
+    ]
+    assert namespaces == ["boat_a", "boat_b", ""]
+    assert builder._parameter_context == {}
+    for runtime, namespace in zip(runtimes, namespaces):
+        context = runtime.get_context().get_parameter_context()
+        assert context["namespace"] == namespace
+        with pytest.raises(TypeError):
+            context["namespace"] = "changed"
+    for runtime in runtimes:
+        runtime.close()
 
 
 def test_builder_can_select_an_explicit_script_configuration():

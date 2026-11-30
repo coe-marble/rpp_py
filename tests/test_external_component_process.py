@@ -1,6 +1,7 @@
 """Process ownership tests with mocked subprocesses and RPC clients."""
 
 import asyncio
+import json
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
@@ -9,6 +10,16 @@ import pytest
 
 import rpp_py.external_component_process as processes
 from rpp_py.lifecycle import CallbackResult
+
+
+def test_component_server_commands_carry_the_parameter_namespace():
+    component = processes.ExternalComponentSpec("/component", "test::Plugin", "connection",
+                                                "test::Plugin", {"namespace": "fleet/boat"})
+    for process_type in (processes.ExternalComponentProcess, processes.CppExternalComponentProcess):
+        process = process_type(components=[(Mock(), component)], rpp_home="/unused",
+                               command="component-server", port=12345)
+        arguments = process.command_args
+        assert json.loads(arguments[arguments.index("--parameter-context") + 1]) == {"namespace": "fleet/boat"}
 
 
 @pytest.fixture

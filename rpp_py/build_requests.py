@@ -33,6 +33,7 @@ class ScriptRequest:
     source: ScriptPath | LibraryScript | ScriptDescriptionPath
     configuration: str | None = None
     parts_folder: str | Path | None = None
+    namespace_name: str | None = None
 
 
 @dataclass(frozen=True)

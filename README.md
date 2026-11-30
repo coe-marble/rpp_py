@@ -2,6 +2,12 @@
 
 Python [plugin][glossary-plugin] runtime, managed [components][glossary-component], and component server for RPP.
 
+Each script configuration may set `ParameterContext`, a dictionary shared with
+parameter loading and plugin contexts. Set `{"namespace": "jetski"}` and use
+`rpp_common.parameter_helpers.append_namespace("map")` in `parameters.py`.
+Plugins read it with `context.get_parameter_context()`, which returns the same
+`Parameters` type used for component parameters, with `get()` and `get_as()`.
+
 Documentation is maintained in `rpp_docs`:
 
 - [Managed runtimes and lifecycle](../../rpp_docs/docs/runtime-lifecycle.md).

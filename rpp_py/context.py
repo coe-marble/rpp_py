@@ -1,5 +1,6 @@
 
 from contextlib import contextmanager
+from copy import deepcopy
 from typing import Dict
 import weakref
 import uuid
@@ -51,9 +52,10 @@ class SubcomponentContext:
 
 class ComponentContext:
 
-    def __init__(self, instance=None, params=None, subcomponents=None, spec=None):
+    def __init__(self, instance=None, params=None, subcomponents=None, spec=None, *, parameter_context=None):
         """Construct a static low-level context; applications normally use the builder."""
-        self._initialize(instance=instance, params=params, subcomponents=subcomponents, spec=spec)
+        self._initialize(instance=instance, params=params, subcomponents=subcomponents, spec=spec,
+                         parameter_context=parameter_context)
 
     @classmethod
     def _create(cls, **construction):
@@ -76,13 +78,15 @@ class ComponentContext:
             clock_options=None, logger=None, runtime=None, *,
             allow_dynamic_components=False, component_factory=None,
             component_name="", component_reference="", plugin_type="",
-            registration_validators=None, named_registration_validators=None):
+            registration_validators=None, named_registration_validators=None,
+            parameter_context=None):
         self._instance = instance
         self._instance_id = str(uuid.uuid4()) if instance is not None else ""
         self._released = False
         self._deactivation_lock = RLock()
         self._deactivation_pending = False
         self._params = params or Parameters()
+        self._parameter_context = Parameters(deepcopy(parameter_context or {}), read_only=True)
         spec = spec or {}
         self._slot_types = {}
         self._dynamic = allow_dynamic_components
@@ -337,6 +341,11 @@ class ComponentContext:
 
     def get_logger(self) -> RppLogger:
         return self._logger
+
+    def get_parameter_context(self) -> Parameters:
+        """Borrow the script's read-only Parameters dictionary without copying."""
+        self._ensure_attached()
+        return self._parameter_context
 
     def get_parameter(self, param_name, default_value=None):
         return self._params.get(param_name, default_value)
