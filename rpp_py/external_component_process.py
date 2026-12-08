@@ -166,6 +166,14 @@ class ExternalComponentProcess:
             raise RuntimeError("Component process is not prepared")
         return self._executor.call(self._runtime_client.configure_component(name))
 
+    def override_parameters(self, name, overrides):
+        if not self._started:
+            raise RuntimeError("Component process is not prepared")
+        applied = {}
+        result = self._executor.call(
+            self._runtime_client.override_parameters(name, overrides, applied=applied))
+        return result, applied
+
     def cleanup_component(self, name):
         if not self._started:
             raise RuntimeError("Component process is not prepared")
@@ -305,6 +313,11 @@ class _SharedExternalComponentProcessHandle:
         if self._closed:
             raise RuntimeError("Cannot configure a released component process handle")
         return self._process.configure_component(self._connection_name)
+
+    def override_parameters(self, overrides):
+        if self._closed:
+            raise RuntimeError("Cannot override parameters of a released component process handle")
+        return self._process.override_parameters(self._connection_name, overrides)
 
     def cleanup(self):
         if self._closed:

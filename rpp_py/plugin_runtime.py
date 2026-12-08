@@ -1,6 +1,7 @@
 from pathlib import Path
+from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from typing import Callable
 from rpp_py.capnp_runtime import CapnpRuntime
 from rpp_py.logger import RppLogger
@@ -9,6 +10,58 @@ import capnp
 
 from rpp_py.rpp_runtime_client_context import RppRuntimeClientContext
 from rpp_py.lifecycle import CallbackResult, LifecycleError, LifecycleState
+
+
+def _encode_parameter(value):
+    if value is None:
+        return {"null": None}
+    if isinstance(value, bool):
+        return {"boolean": value}
+    if isinstance(value, int):
+        return {"integer": value}
+    if isinstance(value, float):
+        return {"floatingPoint": value}
+    if isinstance(value, str):
+        return {"text": value}
+    if isinstance(value, (list, tuple)):
+        return {"array": [_encode_parameter(item) for item in value]}
+    if is_dataclass(value):
+        value = asdict(value)
+    elif not isinstance(value, Mapping) and hasattr(value, "__dict__"):
+        value = vars(value)
+    if isinstance(value, Mapping):
+        return {"object": _encode_parameters(value)}
+    raise TypeError(f"Unsupported RPC parameter type: {type(value).__name__}")
+
+
+def _encode_parameters(values):
+    entries = []
+    for name, value in values.items():
+        if not isinstance(name, str):
+            raise TypeError("Parameter names must be strings")
+        entries.append({"name": name, "value": _encode_parameter(value)})
+    return entries
+
+
+def _decode_parameter(value):
+    kind = value.which()
+    if kind == "null":
+        return None
+    if kind == "array":
+        return [_decode_parameter(item) for item in value.array]
+    if kind == "object":
+        return _decode_parameters(value.object)
+    return getattr(value, kind)
+
+
+def _decode_parameters(entries):
+    values = {}
+    for entry in entries:
+        name = str(entry.name)
+        if name in values:
+            raise ValueError(f"Duplicate parameter name: {name!r}")
+        values[name] = _decode_parameter(entry.value)
+    return values
 
 
 class RuntimeConstants:
@@ -227,6 +280,20 @@ class PluginRuntimeServer:
             instances = [resolve_instance(owner, key, seen) for key in instance_ids]
             return apply_instances(instances, operate)
 
+        async def overrideParameters(self, instanceId, overrides, _context, **kwargs):
+            def apply():
+                instance_id, slot, name = resolve_instance(self.owner, instanceId, set())
+                values = _decode_parameters(overrides)
+                result = slot.manager.override_parameters(
+                    name, values, expected_instance_id=instance_id)
+                if result.success and values:
+                    snapshot = slot.manager.get_parameters(name, expected_instance_id=instance_id)
+                    _context.results.parameters = _encode_parameters(
+                        {key: snapshot[key] for key in values})
+                return result
+
+            result_into(_context.results.result, self.owner._invoke(apply))
+
         def prepare_activations(owner, instance_ids, handover_states, seen, expected=None):
             if handover_states and len(handover_states) != len(instance_ids):
                 raise LifecycleError("Handover states must follow activation IDs, one entry per ID")
@@ -394,6 +461,7 @@ class PluginRuntimeServer:
                 "unloadComponent": unloadComponent,
                 "reloadComponent": reloadComponent,
                 "switchComponents": switchComponents,
+                "overrideParameters": overrideParameters,
             }
 
         return type(
@@ -474,6 +542,19 @@ class PluginRuntimeClient:
 
     async def configure_component(self, connection_name: str) -> CallbackResult:
         return await self.configure_instance(await self._component_id(connection_name))
+
+    async def override_parameters(self, connection_name: str, overrides, *, applied=None) -> CallbackResult:
+        return await self.override_instance_parameters(
+            await self._component_id(connection_name), overrides, applied=applied)
+
+    async def override_instance_parameters(
+            self, instance_id: str, overrides, *, applied=None) -> CallbackResult:
+        response = await self._client.overrideParameters(
+            instanceId=instance_id, overrides=_encode_parameters(overrides))
+        result = CallbackResult(response.result.success, str(response.result.message))
+        if result.success and applied is not None:
+            applied.update(_decode_parameters(response.parameters))
+        return result
 
     async def configure_instance(self, instance_id: str) -> CallbackResult:
         return await self.configure_instances([instance_id])

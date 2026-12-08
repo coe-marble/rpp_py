@@ -22,6 +22,7 @@ from rpp_py.plugin_runtime import HostedSlot, PluginRuntimeClient, PluginRuntime
 from rpp_py.rpp_server_host import RppServerHost
 from rpp_py.context import ComponentContext
 from rpp_py.lifecycle import CallbackResult
+from rpp_py.parameter_handler import Parameters
 from rpp_py.logger import RppLogger
 from rpp_py.plugin_loader import (
     PluginAdapter, PythonPluginLoader
@@ -332,7 +333,19 @@ class TestLoadAndExecutePluginNative(BaseTestLoadAndExecutePlugin):
         loader = PythonPluginLoader(
             library_manager=self.library_manager, available_plugins=plugins)
         server_backend = loader.create_instance("test_lib::ComponentPluginSimplePy")
-        server_context = ComponentContext(instance=server_backend)
+        server_context = ComponentContext(
+            instance=server_backend, params=Parameters(
+                {"validate_threshold": 5.0},
+                declarations=plugin_info["PluginMetadata"]["Parameters"],
+            ))
+        configured_thresholds = []
+        on_configure = server_backend.on_configure
+
+        def record_on_configure(context):
+            configured_thresholds.append(context.get_parameter("validate_threshold"))
+            return on_configure(context)
+
+        server_backend.on_configure = record_on_configure
         server_info = AdapterServerParams(
             plugin_name=plugin_info["PluginName"], backend=server_backend,
             name="test_server", connection_name="test_connection")
@@ -373,13 +386,22 @@ class TestLoadAndExecutePluginNative(BaseTestLoadAndExecutePlugin):
                 client_context, executor=client_executor)
             client_connected = True
 
+            applied = {}
+            result = client_executor.call(plugin_runtime_client.override_parameters(
+                "test_connection", {"validate_threshold": 7}, applied=applied))
+            assert result.success, result.message
+            assert applied == {"validate_threshold": 7.0}
             result = client_executor.call(plugin_runtime_client.configure_component("test_connection"))
             assert result.success, result.message
             assert server_backend._context is server_context
+            assert configured_thresholds == [7.0]
+            assert type(configured_thresholds[0]) is float
             missing = client_executor.call(plugin_runtime_client.configure_instance("missing"))
             assert not missing.success
             plugin_msg = self._odometry_message(plugin_client, 1.0)
             assert not (plugin_client.validate(plugin_msg))
+            assert not plugin_client.validate(self._odometry_message(plugin_client, 6.0))
+            assert plugin_client.validate(self._odometry_message(plugin_client, 8.0))
 
             client_executor.call(plugin_runtime_client.ping())
             adapters = client_executor.call(plugin_runtime_client.listAdapters())
@@ -637,10 +659,16 @@ class TestLoadAndExecutePluginAdapter(BaseTestLoadAndExecutePlugin):
             statuses = executor.call(runtime_client.list_components(connection_name))
             assert len(statuses) == 1
             first_id = str(statuses[0].instanceId)
+            applied = {}
+            assert executor.call(runtime_client.override_instance_parameters(
+                first_id, {"validate_threshold": 7}, applied=applied)).success
+            assert applied == {"validate_threshold": 7.0}
+            assert type(applied["validate_threshold"]) is float
             assert executor.call(runtime_client.configure_instance(first_id)).success
             assert executor.call(runtime_client.activate_instance(first_id, adapter=adapter)).success
             message = self._odometry_message(adapter, 6.0)
-            assert adapter.validate(message)
+            assert not adapter.validate(message)
+            assert adapter.validate(self._odometry_message(adapter, 8.0))
             stopped = executor.call(runtime_client.deactivate_instance(first_id))
             assert stopped.success
             assert executor.call(runtime_client.activate_instance(

@@ -12,6 +12,7 @@ from rpp_py.context import ComponentContext
 from rpp_py.plugin import Plugin
 from rpp_py.component_manager import ComponentManager
 from rpp_py.runtime import ComponentRuntime
+from rpp_py.parameter_handler import Parameters
 
 
 @dataclass
@@ -66,6 +67,40 @@ def ready(manager, name="localizer"):
     assert manager.load(name, component="/workspace/localizer").success
     assert manager.configure(name).success
     assert manager.activate(name).success
+
+
+def test_override_parameters_validates_and_preserves_active_component():
+    batches = []
+    configured_values = []
+
+    class Configurable(Plugin):
+        def on_configure(self, context):
+            configured_values.append((context.get_parameter("gain"), context.get_parameter("axes")))
+            return CallbackResult()
+
+        def on_override_parameters(self, values):
+            batches.append(dict(values))
+            return CallbackResult() if values["gain"] > 0 else CallbackResult.failure("rejected")
+
+    manager = ComponentManager(allow_dynamic_components=True)
+    context = ComponentContext(instance=Configurable(), params=Parameters(
+        {"gain": 1.0, "axes": []},
+        declarations={"gain": {"type": "float"},
+                      "axes": {"type": "array", "default_value": [{"type": "int"}]}}))
+    assert manager.adopt("controller", context, "/controller", initial=True).success
+    assert not manager.override_parameters("controller", {"gain": 2, "axes": [False]}).success
+    assert batches == []
+    assert manager.override_parameters("controller", {"gain": 2, "axes": [3]}).success
+    assert type(batches[0]["gain"]) is float
+    assert manager.configure("controller").success
+    assert configured_values == [(2.0, [3])]
+    assert manager.activate("controller").success
+    assert manager.override_parameters("controller", {"gain": 4.0}).success
+    assert not manager.override_parameters("controller", {"gain": -1.0}).success
+    assert manager.get_parameters("controller") == {"gain": 4.0, "axes": [3]}
+    with manager.active("controller") as active:
+        assert active is not None
+    manager.close()
 
 
 def test_self_deactivation_is_deferred_and_coalesces_requests(setup_manager):

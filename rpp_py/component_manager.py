@@ -1,6 +1,8 @@
 """Internal slot ownership; application code uses ComponentContext."""
 
 from contextlib import contextmanager
+from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import wraps
 import inspect
@@ -10,6 +12,7 @@ from rpp_py.lifecycle import (
     CallbackResult, ComponentInfo, LifecycleError, LifecycleState,
 )
 from rpp_py.component_slots import ActivationPolicy
+from rpp_py.parameter_handler import Parameters
 
 
 def _slot_operation(method):
@@ -192,6 +195,58 @@ class ComponentManager:
     def get_state(self, name) -> LifecycleState:
         return self.get_info(name).state
 
+    def get_parameters(self, name, *, expected_instance_id=None):
+        """Return an owned snapshot for a named loaded component."""
+        entry = self._entry(name)
+        with entry.condition:
+            context = entry.context
+            if (context is None or context._released or
+                    (expected_instance_id is not None and entry.instance_id != expected_instance_id)):
+                raise LifecycleError(f"The component has been unloaded or replaced: {name!r}")
+            return deepcopy(dict(context._params))
+
+    @_slot_operation
+    def override_parameters(self, name, overrides, *, timeout=0, expected_instance_id=None):
+        """Validate one batch, call the plugin, and publish the values on success."""
+        if not isinstance(overrides, Mapping):
+            return CallbackResult.failure("Parameter overrides must be a mapping")
+        entry = self._entry(name)
+        with entry.operation:
+            with entry.condition:
+                context = entry.context
+                if (context is None or context._released or context._instance is None or
+                        (expected_instance_id is not None and entry.instance_id != expected_instance_id)):
+                    return CallbackResult.failure(f"The component has been unloaded or replaced: {name!r}")
+                state, callable_before = entry.state, entry.gate
+            failure = self._begin(entry, "override parameters", {
+                LifecycleState.UNCONFIGURED, LifecycleState.INACTIVE, LifecycleState.ACTIVE,
+            })
+            if failure is not None:
+                return failure
+
+            def apply():
+                if not overrides:
+                    return CallbackResult()
+                drained = self._drain(entry, timeout)
+                if not drained.success:
+                    return drained
+                if not context._is_native:
+                    result, applied = context._runtime.override_parameters(overrides)
+                    if result.success:
+                        with entry.condition:
+                            context._params = Parameters(
+                                {**context._params, **applied}, declarations=context._params.declarations)
+                    return result
+                changes, updated = context._params.prepare_overrides(overrides)
+                result = context._instance.on_override_parameters(changes)
+                if isinstance(result, CallbackResult) and result.success:
+                    with entry.condition:
+                        context._params = updated
+                return result
+
+            result = self._capture("override parameters", apply)
+            return self._finish(entry, state, result, restore_callability=callable_before)
+
     def list(self) -> list[ComponentInfo]:
         with self._lock:
             names = list(self._entries)
@@ -220,7 +275,7 @@ class ComponentManager:
         return None
 
     @staticmethod
-    def _finish(entry, state, result):
+    def _finish(entry, state, result, *, restore_callability=None):
         with entry.condition:
             entry.state = state
             if state is LifecycleState.UNLOADED and result.success:
@@ -228,7 +283,8 @@ class ComponentManager:
             entry.transition = None
             entry.operation_thread = None
             entry.last_result = result
-            entry.gate = state is LifecycleState.ACTIVE and result.success
+            entry.gate = (state is LifecycleState.ACTIVE and result.success
+                          if restore_callability is None else restore_callability)
             entry.condition.notify_all()
         return result
 

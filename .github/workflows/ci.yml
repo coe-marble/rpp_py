@@ -59,7 +59,10 @@ jobs:
           echo "RPP_HOME=$RPP_HOME" >> "$GITHUB_ENV"
           source /opt/ros/lyrical/setup.bash
           colcon build --base-paths rpp_dev/src/rpp_cpp --symlink-install --cmake-args -DBUILD_TESTING=OFF -DPython3_EXECUTABLE=/opt/rpp-test-venv/bin/python
-          rpp --rpp-home "$RPP_HOME" init-home
+          source install/setup.bash
           rpp --rpp-home "$RPP_HOME" registry config set RPP_CPP_CORE_PATH "$PWD/build/rpp_cpp"
+          rpp --rpp-home "$RPP_HOME" init-home
       - name: Run tests
-        run: RPP_CPP_CORE_PATH="$PWD/build/rpp_cpp" python -m pytest rpp_dev/src/rpp_py/tests
+        run: |
+          source install/setup.bash
+          RPP_CPP_CORE_PATH="$PWD/build/rpp_cpp" python -m pytest rpp_dev/src/rpp_py/tests

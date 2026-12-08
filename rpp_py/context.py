@@ -85,7 +85,7 @@ class ComponentContext:
         self._released = False
         self._deactivation_lock = RLock()
         self._deactivation_pending = False
-        self._params = params or Parameters()
+        self._params = params if params is not None else Parameters()
         self._parameter_context = Parameters(deepcopy(parameter_context or {}), read_only=True)
         spec = spec or {}
         self._slot_types = {}

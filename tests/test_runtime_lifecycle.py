@@ -77,6 +77,24 @@ def test_client_rejects_incompatible_protocol_and_clears_connection(monkeypatch)
     assert client._context is None
 
 
+def test_parameter_override_client_preserves_instance_id_and_wire_types():
+    response = SimpleNamespace(result=SimpleNamespace(success=True, message=""))
+    override = AsyncMock(return_value=response)
+    client = PluginRuntimeClient()
+    client._client = SimpleNamespace(overrideParameters=override)
+
+    result = asyncio.run(client.override_instance_parameters("component-id", {
+        "gain": 2.0, "indices": [1, 3], "enabled": True,
+    }))
+
+    assert result.success
+    override.assert_awaited_once_with(instanceId="component-id", overrides=[
+        {"name": "gain", "value": {"floatingPoint": 2.0}},
+        {"name": "indices", "value": {"array": [{"integer": 1}, {"integer": 3}]}},
+        {"name": "enabled", "value": {"boolean": True}},
+    ])
+
+
 @pytest.mark.parametrize("operation,wire_method,stateful", [
     ("configure_instances", "configureComponent", False),
     ("cleanup_instances", "cleanupComponent", False),

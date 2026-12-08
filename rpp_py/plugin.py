@@ -21,6 +21,10 @@ class Plugin:
     def on_cleanup(self) -> CallbackResult:
         return CallbackResult()
 
+    def on_override_parameters(self, parameters) -> CallbackResult:
+        """Validate or apply a typed batch before the slot commits it."""
+        return CallbackResult()
+
     def configure(self, context) -> CallbackResult:
         result = Plugin._invoke_lifecycle("on_configure", self.on_configure, context)
         Plugin._require_callback_result(result, "on_configure")

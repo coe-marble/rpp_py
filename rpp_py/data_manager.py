@@ -1,19 +1,40 @@
+from dataclasses import dataclass
+import json
 from pathlib import Path
+import re
 
 from rpp_plugin_registrator.library_manager import LibraryManager
 from rpp_orchestrator.component_storage import (
     ComponentRecord, LinkedComponentRecord,
 )
 from rpp_orchestrator.workspace import ScriptDescription, Workspace
-import json
+
+
+@dataclass(frozen=True)
+class ScriptRuntimeSettings:
+    description_path: str
+    configuration: str
+    namespace_name: str
+    interface_prefix: str
 
 
 class DataManager:
     def __init__(
             self, library_manager=None,
             workspace_path: str | Path | None = None):
-        self.lm = library_manager if library_manager is not None else LibraryManager()
+        self._library_manager = library_manager
         self.workspace_path = self._normalize_workspace_path(workspace_path)
+
+    @property
+    def lm(self):
+        # Reading a workspace script description does not need the plugin registry.
+        if self._library_manager is None:
+            self._library_manager = LibraryManager()
+        return self._library_manager
+
+    @lm.setter
+    def lm(self, library_manager):
+        self._library_manager = library_manager
 
     def load_script_description(self, script_path: str) -> ScriptDescription:
         with open(script_path, 'r', encoding='utf-8') as description_file:
@@ -25,7 +46,8 @@ class DataManager:
                 active_configuration=description_json.get(
                     "ActiveConfiguration", ""
                 ),
-                spec=description_json.get("Spec", {})
+                spec=description_json.get("Spec", {}),
+                runtime_name=description_json.get("RuntimeName", ""),
             )
 
     def load_component_info(self, component_path: str) -> ComponentRecord | LinkedComponentRecord:
@@ -103,6 +125,36 @@ class DataManager:
                 f"workspace '{self.workspace_path.parent}'."
             )
         return str(matches[0])
+
+    def resolve_script_runtime_settings(
+            self, library: str, script_name: str, configuration_name: str = "",
+            namespace_name: str = "") -> ScriptRuntimeSettings:
+        """Resolve the selected configuration and the script's ROS prefix."""
+        if not library or not script_name:
+            raise ValueError("Script library and name must be set.")
+        description_path = self.get_script_description_path_from_library(library, script_name)
+        description = self.load_script_description(description_path)
+        configuration = configuration_name or description.active_configuration
+        selected = description.configurations.get(configuration)
+        if not isinstance(selected, dict) or not isinstance(selected.get("Components"), dict):
+            raise ValueError(f"Script configuration '{configuration}' is not defined.")
+        context = selected.get("ParameterContext", {})
+        if not isinstance(context, dict) or not isinstance(context.get("namespace", ""), str):
+            raise ValueError("ParameterContext must be a dictionary with a string namespace.")
+        runtime_name = description.runtime_name
+        if not isinstance(runtime_name, str):
+            raise ValueError("RuntimeName must be a string.")
+        runtime_name = runtime_name or script_name.split("::", 1)[-1]
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", runtime_name):
+            raise ValueError(f"Invalid ROS runtime name '{runtime_name}'.")
+        if namespace_name in ("", "/"):
+            namespace_name = context.get("namespace", namespace_name)
+        if not namespace_name.startswith("/"):
+            namespace_name = f"/{namespace_name}"
+        if len(namespace_name) > 1 and namespace_name.endswith("/"):
+            namespace_name = namespace_name[:-1]
+        interface_prefix = f"{'' if namespace_name == '/' else namespace_name}/{runtime_name}"
+        return ScriptRuntimeSettings(description_path, configuration, namespace_name, interface_prefix)
 
     def get_default_script_parts_folder_path(self, script_path: str) -> str:
         ws_folder = self._search_for_workspace_folder(script_path)
