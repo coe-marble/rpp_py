@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Dict
 
 from rpp_orchestrator.component_storage import ComponentRecord, LinkedComponentRecord
+from rpp_orchestrator.workspace import Workspace
 
 from rpp_py.parameter_handler import ParameterHandler
 from rpp_py.adapter_info import AdapterClientParams
@@ -64,7 +65,7 @@ class ComponentRuntimeBuilder:
         self._parameter_overrides: ComponentRuntimeBuilder.ParameterOverrides = {}
         self._parameter_context = deepcopy(parameter_context if parameter_context is not None else {})
         if not isinstance(self._parameter_context, dict):
-            raise TypeError("ParameterContext must be a dictionary")
+            raise TypeError("Script parameters must be a dictionary")
         if not isinstance(self._parameter_context.get("namespace", ""), str):
             raise TypeError("Script namespace must be a string")
         self._prepared_components: dict[str, ComponentRuntimeBuilder._PreparedComponent] = {}
@@ -194,13 +195,9 @@ class ComponentRuntimeBuilder:
         components = self._get_script_components(script_description, configuration)
         configurations = getattr(script_description, "configurations", {})
         selected = configuration or getattr(script_description, "active_configuration", "")
-        configured_context = configurations.get(selected, {}).get("ParameterContext", {})
-        if not isinstance(configured_context, dict):
-            raise ValueError("Script ParameterContext must be a dictionary")
-        if not isinstance(configured_context.get("namespace", ""), str):
-            raise ValueError("ParameterContext namespace must be a string")
+        script_parameters = Workspace.script_parameters(configurations.get(selected, {}))
         builder = copy(self)
-        builder._parameter_context = deepcopy(configured_context)
+        builder._parameter_context = deepcopy(script_parameters)
         if namespace_name is not None:
             builder._parameter_context["namespace"] = namespace_name
         if not isinstance(builder._parameter_context.get("namespace", ""), str):

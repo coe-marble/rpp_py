@@ -74,7 +74,7 @@ class ExternalComponentProcess:
     def _parameter_context_args(self) -> list[str]:
         context = self.components[0][1].parameter_context
         if any(component.parameter_context != context for _, component in self.components):
-            raise ValueError("Components in one host must use the same ParameterContext")
+            raise ValueError("Components in one host must use the same script parameters")
         return ["--parameter-context", json.dumps(context)] if context else []
 
     @property

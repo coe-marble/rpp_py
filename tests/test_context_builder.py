@@ -247,8 +247,8 @@ def test_builder_uses_active_script_configuration():
 def test_script_namespace_selection_does_not_mutate_a_reusable_builder(monkeypatch):
     description = SimpleNamespace(
         configurations={
-            "First": {"ParameterContext": {"namespace": "boat_a"}, "Components": {}},
-            "Second": {"ParameterContext": {"namespace": "boat_b"}, "Components": {}},
+            "First": {"ScriptParameters": {"namespace": "boat_a"}, "Components": {}},
+            "Second": {"ScriptParameters": {"namespace": "boat_b"}, "Components": {}},
         },
         active_configuration="First", spec={},
     )

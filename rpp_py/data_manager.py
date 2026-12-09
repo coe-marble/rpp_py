@@ -138,9 +138,7 @@ class DataManager:
         selected = description.configurations.get(configuration)
         if not isinstance(selected, dict) or not isinstance(selected.get("Components"), dict):
             raise ValueError(f"Script configuration '{configuration}' is not defined.")
-        context = selected.get("ParameterContext", {})
-        if not isinstance(context, dict) or not isinstance(context.get("namespace", ""), str):
-            raise ValueError("ParameterContext must be a dictionary with a string namespace.")
+        script_parameters = Workspace.script_parameters(selected)
         runtime_name = description.runtime_name
         if not isinstance(runtime_name, str):
             raise ValueError("RuntimeName must be a string.")
@@ -148,7 +146,7 @@ class DataManager:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", runtime_name):
             raise ValueError(f"Invalid ROS runtime name '{runtime_name}'.")
         if namespace_name in ("", "/"):
-            namespace_name = context.get("namespace", namespace_name)
+            namespace_name = script_parameters.get("namespace", namespace_name)
         if not namespace_name.startswith("/"):
             namespace_name = f"/{namespace_name}"
         if len(namespace_name) > 1 and namespace_name.endswith("/"):
