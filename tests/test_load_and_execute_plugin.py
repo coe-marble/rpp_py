@@ -27,7 +27,7 @@ from rpp_py.logger import RppLogger
 from rpp_py.plugin_loader import (
     PluginAdapter, PythonPluginLoader
 )
-from rpp_py.external_component_process import CppExternalComponentProcess
+from rpp_py.external_component_process import CppExternalComponentProcess, ExternalComponentSpec
 from rpp_py.adapter_info import AdapterServerParams, AdapterClientParams
 from rpp_py.capnp_runtime import CapnpRuntime
 import subprocess, os
@@ -523,13 +523,14 @@ def adapter_rpp_runtime(request):
     BaseTestLoadAndExecutePlugin.source_ros_workspace(monkeypatch)
     monkeypatch.setenv(
         "RPP_WHITELIST_PLUGIN_TYPES",
-        "rpp_testing::MotionController2D;rpp_testing::DisturbanceGenerator2D",
+        "rpp_testing::MotionController2D;rpp_testing::DisturbanceGenerator2D;rpp_testing::test",
     )
     rpp_handle = setup_tmp_rpp_with_test_plugins(component_whitelist=[
         "example_plugin_simple_cpp.cpp",
         "example_plugin_simple_py.py",
         "example_plugin_complex_cpp.cpp",
         "example_plugin_complex_py.py",
+        "example_all_interface_types_cpp.cpp",
     ])
     monkeypatch.setattr(rp, "RPP_HOME", rpp_handle.home)
     request.cls.rpp_handle = rpp_handle
@@ -551,6 +552,86 @@ def adapter_rpp_runtime(request):
 
 @pytest.mark.usefixtures("adapter_rpp_runtime")
 class TestLoadAndExecutePluginAdapter(BaseTestLoadAndExecutePlugin):
+
+    def test_passes_and_receives_a_different_interface_with_cpp(self):
+        self.library_manager.register_plugin_library(EXAMPLES_DATA_PATH / "test_libs/test_capability")
+        from rpp_plugin_types.test_capability import ValueReader
+
+        class Reader(ValueReader):
+            def getValue(self):
+                return 61
+
+        plugin_name = "test_capability::ReaderConsumer"
+        component = self.ws.create_component("CapabilityConsumerCpp", plugin_name)
+        info = self.library_manager.get_plugin_info_from_lib(plugin_name)
+        connection_name = "reader"
+        client = PluginAdapter.create_client(
+            library_manager=self.library_manager,
+            plugin_info=info,
+            client_info=AdapterClientParams(plugin_name=plugin_name, connection_name=connection_name),
+        )
+        component_spec = ExternalComponentSpec(
+            component_path=component.folder, plugin_name=plugin_name,
+            connection_name=connection_name, slot_declaration=info["PluginType"],
+        )
+        process = CppExternalComponentProcess(
+            rpp_home=self.rpp_handle.home, components=[(client, component_spec)])
+        process.prepare()
+        returned = []
+        try:
+            assert client.getReader() is None
+            client.bindReader(Reader())
+            assert client.readBoundValue() == 61
+            returned = [client.copyReader(), client.getReader()]
+            assert all(isinstance(reader, ValueReader) for reader in returned)
+            client.bindReader(None)
+            assert client.getReader() is None
+            client.disconnect_adapter_client__()
+            assert [reader.getValue() for reader in returned] == [61, 61]
+        finally:
+            try:
+                for reader in returned:
+                    if reader is not None:
+                        reader.disconnect_adapter_client__()
+            finally:
+                process.close()
+
+    def test_calls_returned_cpp_plugin(self):
+        from rpp_plugin_types.rpp_testing import TestInterfaceAll
+
+        plugin_name = "test_lib::AllInterfaceTypesCpp"
+        component = self.ws.create_component("InterfaceReturnCpp", plugin_name)
+        info = self.library_manager.get_plugin_info_from_lib(plugin_name)
+        connection_name = "interface_return"
+        client = PluginAdapter.create_client(
+            library_manager=self.library_manager,
+            plugin_info=info,
+            client_info=AdapterClientParams(plugin_name=plugin_name, connection_name=connection_name),
+        )
+        component_spec = ExternalComponentSpec(
+            component_path=component.folder, plugin_name=plugin_name,
+            connection_name=connection_name, slot_declaration=info["PluginType"],
+        )
+        process = CppExternalComponentProcess(
+            rpp_home=self.rpp_handle.home, components=[(client, component_spec)])
+        process.prepare()
+        returned = None
+        try:
+            assert client.funcWithTextReturn() == "fixture"
+            returned = client.funcWithInterfaceReturn()
+            assert isinstance(returned, TestInterfaceAll)
+            assert returned is not client
+            client.disconnect_adapter_client__()
+
+            assert returned.funcWithSimpleParams(2, True) == 4.0
+            assert asyncio.run(returned.funcWithTextReturn_async()) == "returned fixture"
+            assert bytes(returned.funcWithDataReturn()) == bytes((17, 81))
+        finally:
+            try:
+                if returned is not None:
+                    returned.disconnect_adapter_client__()
+            finally:
+                process.close()
 
     def test_load_and_execute_plugin_local_network_with_cpp(self):
         # Assuming the plugin is located in the 'plugins' directory relative to this test file

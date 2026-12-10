@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>rpp_py</name>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
   <description>Python implementation of the RPP plugin system</description>
   <maintainer email="luka.mandic@fer.hr">RPP maintainers</maintainer>
   <license>Apache-2.0</license>
