@@ -65,4 +65,27 @@ def get_struct_class(library_name: str, struct_name: str):
     raise ValueError(f"Struct '{library_name}::{struct_name}' is not registered")
 
 
-__all__ = ["get_client_class", "get_server_class", "get_struct_class"]
+def to_capnp_value(value, *, convert_readers: bool = False):
+    """Prepare a Python value for pycapnp without changing its native backing."""
+    if isinstance(value, memoryview):
+        # Use the portable pycapnp representation for Data on the wire.
+        return value.tobytes()
+    if hasattr(value, "as_dict"):
+        value = value.as_dict()
+    elif convert_readers and hasattr(value, "to_dict"):
+        value = value.to_dict()
+
+    if isinstance(value, dict):
+        return {
+            key: to_capnp_value(item, convert_readers=convert_readers)
+            for key, item in value.items()
+        }
+    if isinstance(value, list) or (convert_readers and isinstance(value, tuple)):
+        return [to_capnp_value(item, convert_readers=convert_readers) for item in value]
+    if isinstance(value, tuple):
+        # pycapnp uses a top-level tuple to unpack multiple server results.
+        return tuple(to_capnp_value(item) for item in value)
+    return value
+
+
+__all__ = ["get_client_class", "get_server_class", "get_struct_class", "to_capnp_value"]
