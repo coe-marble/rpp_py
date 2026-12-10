@@ -83,8 +83,7 @@ class BaseTestLoadAndExecutePlugin:
     def reset_generated_interface_modules():
         """Prevent one temporary RPP home from leaking generated types to another."""
         for module_name in tuple(sys.modules):
-            if module_name == "rpp_plugin_types" or \
-                    module_name.startswith("rpp_plugin_types."):
+            if module_name.partition(".")[0] in ("rpp_plugin_types", "rpp_schema"):
                 sys.modules.pop(module_name, None)
 
     def get_free_port(self):

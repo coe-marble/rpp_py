@@ -12,7 +12,7 @@ def _adapter_class(library, interface, role):
     return getattr(import_module(f"rpp_plugin_types.{library}.{class_name}"), class_name)
 
 
-def export_capability(plugin, library, interface, logger):
+def export_capability(plugin, library, interface, logger, *, wire_schema=None):
     native_type = getattr(import_module(f"rpp_plugin_types.{library}.{interface}"), interface)
     if not isinstance(plugin, native_type):
         raise TypeError(f"Capability must implement {library}::{interface}.")
@@ -20,8 +20,14 @@ def export_capability(plugin, library, interface, logger):
     if borrow is not None:
         wire = borrow()
         if wire is not None:
-            return wire
+            return wire.cast_as(wire_schema) if wire_schema is not None else wire
     adapter = _adapter_class(library, interface, "Server")(logger=logger)
+    if wire_schema is not None:
+        if adapter.schema.node.id != wire_schema.node.id:
+            raise TypeError(f"Wire schema does not match {library}::{interface}.")
+        # pycapnp checks the schema from the destination parser when assigning
+        # a capability, even when both parsers loaded the same interface ID.
+        adapter.schema = wire_schema
     adapter.configure_adapter_server__(AdapterServerParams(
         backend=plugin, plugin_name=f"{library}::{interface}"))
     return adapter.create_capability_adapter_server__(exported_reference=True)
