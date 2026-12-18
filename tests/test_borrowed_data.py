@@ -65,6 +65,13 @@ interface BufferEcho $Anot.plugin("BufferEcho") {
     return wire, load_generated_module
 
 
+def test_reader_passthrough_and_client_conversion(generated_types):
+    wire, _ = generated_types
+    reader = wire.Frame.new_message(layers=[dict(cells=b"abc", ordinary=b"xyz")]).as_reader()
+    assert capnp_schema.to_capnp_value(reader) is reader
+    assert capnp_schema.to_capnp_value(reader, convert_readers=True) == reader.to_dict()
+
+
 def test_native_buffer_stays_borrowed_in_nested_structs(generated_types):
     _, load = generated_types
     payload_type = load("rpp_schema", "Payload")

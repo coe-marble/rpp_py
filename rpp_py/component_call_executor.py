@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import queue
 import threading
 from typing import Any, Coroutine, TypeVar
 
@@ -38,11 +39,43 @@ class ComponentCallExecutor:
             raise RuntimeError("Component call executor is not running.")
         return asyncio.run_coroutine_threadsafe(coroutine, self._loop)
 
+    def owns_current_loop(self) -> bool:
+        """Check loop identity from an async adapter method."""
+        return asyncio.get_running_loop() is self._loop
+
     def call(self, coroutine: Coroutine[Any, Any, ResultT]) -> ResultT:
         if threading.current_thread() is self._thread:
+            coroutine.close()
             raise RuntimeError(
                 "Component call executor cannot block its own event-loop thread.")
-        return self.submit(coroutine).result()
+        if not self._started:
+            raise RuntimeError("Component call executor is not running.")
+
+        # A blocking caller needs just one result, without the second Future
+        # and bidirectional cancellation callbacks used by submit().
+        completed = queue.SimpleQueue()
+
+        def finish(task):
+            try:
+                value = task.result()
+            except asyncio.CancelledError:
+                completed.put((False, concurrent.futures.CancelledError()))
+            except BaseException as exc:
+                completed.put((False, exc))
+            else:
+                completed.put((True, value))
+
+        def schedule():
+            try:
+                self._loop.create_task(coroutine).add_done_callback(finish)
+            except BaseException as exc:
+                completed.put((False, exc))
+
+        self._loop.call_soon_threadsafe(schedule)
+        success, result = completed.get()
+        if success:
+            return result
+        raise result
 
     def stop(self) -> None:
         if not self._started:

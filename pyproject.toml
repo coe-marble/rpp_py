@@ -11,8 +11,8 @@ dependencies = [
     "pydantic>=2,<3",
     "pycapnp>=1.3,<3",
     "rpp-common>=0.2,<0.3",
-    "rpp-orchestrator>=0.2,<0.3",
-    "rpp-plugin-registrator>=0.3,<0.4",
+    "rpp-orchestrator>=0.3,<0.4",
+    "rpp-plugin-registrator>=0.4,<0.5",
 ]
 
 [project.optional-dependencies]

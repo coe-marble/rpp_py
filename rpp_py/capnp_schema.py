@@ -1,3 +1,5 @@
+import capnp
+
 from rpp_plugin_registrator.registry_config import get_app_registry_path
 from rpp_plugin_registrator.plugin_descriptors.capnp import load_capnp_schema_from_file
 
@@ -70,7 +72,12 @@ def to_capnp_value(value, *, convert_readers: bool = False):
     if isinstance(value, memoryview):
         # Use the portable pycapnp representation for Data on the wire.
         return value.tobytes()
-    if hasattr(value, "as_dict"):
+    # Probing a reader for as_dict performs a failed schema field lookup.
+    if isinstance(value, capnp._DynamicStructReader):
+        if not convert_readers:
+            return value
+        value = value.to_dict()
+    elif hasattr(value, "as_dict"):
         value = value.as_dict()
     elif convert_readers and hasattr(value, "to_dict"):
         value = value.to_dict()

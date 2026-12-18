@@ -264,6 +264,18 @@ class TestLoadAndExecutePluginNative(BaseTestLoadAndExecutePlugin):
 
             assert not (client.validate(self._odometry_message(interface, 1.0)))
             assert client.validate(self._odometry_message(interface, 6.0))
+
+            async def validate_on_owner():
+                with pytest.raises(RuntimeError, match="cannot block"):
+                    client.validate(self._odometry_message(interface, 6.0))
+                # A nested async call on the owner must not resubmit to itself.
+                from unittest.mock import patch
+                with patch.object(client_executor, "submit", side_effect=AssertionError):
+                    return await client.validate_async(self._odometry_message(interface, 6.0))
+
+            assert client_executor.submit(validate_on_owner()).result(timeout=5)
+            assert asyncio.run(asyncio.wait_for(
+                client.validate_async(self._odometry_message(interface, 6.0)), timeout=5))
         finally:
             if client_connected:
                 client.disconnect_adapter_client__()
